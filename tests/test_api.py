@@ -146,5 +146,69 @@ def test_get_status(client: TestClient, store: dict[str, Lead]) -> None:
     assert resp.json() == {"lead_id": "lead-1", "status": "new"}
 
 
+def test_get_lead_detail(client: TestClient, store: dict[str, Lead]) -> None:
+    _seed_lead(store)
+
+    resp = client.get("/leads/lead-1")
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["lead_id"] == "lead-1"
+    assert body["company"] == "示例科技有限公司"
+    assert body["contact"] == "张三"
+    assert body["budget"] == 60000.0
+    assert body["timeline"] == "Immediate"
+    assert body["status"] == "new"
+
+
+def test_get_lead_detail_unknown_returns_404(client: TestClient) -> None:
+    assert client.get("/leads/missing").status_code == 404
+
+
 def test_get_status_unknown_lead_returns_404(client: TestClient) -> None:
     assert client.get("/leads/missing/status").status_code == 404
+
+
+def test_list_leads_returns_summaries(
+    client: TestClient, store: dict[str, Lead]
+) -> None:
+    _seed_lead(store, "lead-1")
+    _seed_lead(store, "lead-2")
+
+    resp = client.get("/leads")
+
+    assert resp.status_code == 200
+    items = resp.json()
+    assert [item["lead_id"] for item in items] == ["lead-1", "lead-2"]
+    assert items[0]["status"] == "new"
+    assert items[0]["tier"] in {"hot", "warm", "cold"}
+    assert items[0]["score"] == items[1]["score"]
+
+
+def test_list_leads_filter_by_status(
+    client: TestClient, store: dict[str, Lead]
+) -> None:
+    _seed_lead(store, "lead-1")
+    lead2 = _seed_lead(store, "lead-2")
+    lead2.status = "qualified"
+
+    resp = client.get("/leads", params={"status": "qualified"})
+
+    assert resp.status_code == 200
+    assert [item["lead_id"] for item in resp.json()] == ["lead-2"]
+
+
+def test_list_leads_filter_by_keyword(
+    client: TestClient, store: dict[str, Lead]
+) -> None:
+    _seed_lead(store, "lead-1")
+    store["lead-2"] = Lead(
+        lead_id="lead-2", **_lead_fields(company="另一家公司", contact="李四")
+    )
+
+    by_contact = client.get("/leads", params={"keyword": "李四"})
+    assert [item["lead_id"] for item in by_contact.json()] == ["lead-2"]
+
+    # 关键字大小写不敏感，且可匹配线索 ID
+    by_lead_id = client.get("/leads", params={"keyword": "LEAD-1"})
+    assert [item["lead_id"] for item in by_lead_id.json()] == ["lead-1"]

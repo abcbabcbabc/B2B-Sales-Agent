@@ -3,6 +3,7 @@
 from typing import NoReturn
 
 from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
 from src.email_gen import CitationError, generate_email, validate_citations
@@ -90,6 +91,31 @@ class StatusResponse(BaseModel):
     status: str
 
 
+class LeadSummary(BaseModel):
+    """线索列表项：基础信息 + 实时评分。"""
+
+    lead_id: str
+    company: str
+    contact: str
+    status: str
+    score: int
+    tier: str
+
+
+class LeadDetail(BaseModel):
+    """线索详情：完整业务字段 + 当前状态，用于跟进页面回显。"""
+
+    lead_id: str
+    company: str
+    contact: str
+    budget: float
+    timeline: str
+    engagement_count: int
+    industry_match: bool
+    decision_level: str
+    status: str
+
+
 # ---------------- 内部工具 ----------------
 
 
@@ -131,6 +157,14 @@ def _raise_citation_error(exc: CitationError) -> NoReturn:
 
 
 app = FastAPI(title="Sales Agent API")
+
+# 允许任意前端来源跨域访问
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 
 @app.post("/leads/score", response_model=ScoreResponse)
@@ -182,8 +216,48 @@ def approve(request: ApproveRequest) -> AuditLogResponse:
     return AuditLogResponse(**audit_log)
 
 
+@app.get("/leads/{lead_id}", response_model=LeadDetail)
+def get_lead_detail(lead_id: str) -> LeadDetail:
+    """获取单条线索详情，用于跟进页面回显。"""
+    lead = _get_lead(lead_id)
+    return LeadDetail(**lead.model_dump())
+
+
 @app.get("/leads/{lead_id}/status", response_model=StatusResponse)
 def get_status(lead_id: str) -> StatusResponse:
     """查询线索当前状态。"""
     lead = _get_lead(lead_id)
     return StatusResponse(lead_id=lead.lead_id, status=lead.status)
+
+
+@app.get("/leads", response_model=list[LeadSummary])
+def list_leads(
+    status: str | None = None,
+    keyword: str | None = None,
+) -> list[LeadSummary]:
+    """列出全部已登记线索，支持按状态精确过滤和关键字模糊搜索。"""
+    keyword_lower: str = (keyword or "").strip().lower()
+
+    summaries: list[LeadSummary] = []
+    for lead in _LEADS.values():
+        if status and lead.status != status:
+            continue
+        # 关键字匹配公司、联系人、线索 ID，忽略大小写
+        if keyword_lower and not any(
+            keyword_lower in value.lower()
+            for value in (lead.company, lead.contact, lead.lead_id)
+        ):
+            continue
+
+        score_value, tier = score_lead(lead)
+        summaries.append(
+            LeadSummary(
+                lead_id=lead.lead_id,
+                company=lead.company,
+                contact=lead.contact,
+                status=lead.status,
+                score=score_value,
+                tier=tier,
+            )
+        )
+    return summaries

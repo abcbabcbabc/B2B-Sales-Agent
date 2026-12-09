@@ -1,56 +1,98 @@
-\# 🤖 B2B 销售线索转化 Agent (B2B Sales Agent)
+# B2B Sales Lead Conversion Agent
 
+> 一个具备**确定性评分引擎**、**LLM 防幻觉邮件生成**、**状态机 + 人工审核门禁**的 B2B 销售线索转化自动化 Agent。
 
+## 架构亮点
 
-这是一个基于大语言模型（LLM）的企业级 B2B 销售外联辅助系统。本项目致力于解决大模型在业务落地中“容易产生幻觉”以及“越权执行副作用操作”的核心痛点。
+| 模块 | 职责 | 关键设计 |
+|---|---|---|
+| `src/scoring.py` | 线索评分 | **纯确定性加权**（预算/时间线/互动度/行业/决策级别），满分 100 分，禁止调用 LLM |
+| `src/email_gen.py` | 邮件草稿 | LangChain + `JsonOutputParser` 强约束输出，`citations` 必须追溯 `Lead` 真实字段 |
+| `src/review_gate.py` | 人工审核门禁 | **状态迁移唯一入口**，先 `validate_citations` 再 `transition`，返回审计日志 |
+| `src/state_machine.py` | 状态机 | `new → qualified → proposal → negotiation → won/lost`，非法迁移抛 `InvalidTransitionError` |
+| `src/api.py` | FastAPI 接口 | 独立 Pydantic 请求/响应模型，`CitationError → 422`、`InvalidTransitionError → 400` |
+| `src/models.py` | 数据模型 | Pydantic v2 端到端类型安全 |
 
+## 核心约束（防止工程事故）
 
+- **评分禁止 LLM**：相同输入必得相同输出，评分引擎是纯函数
+- **邮件禁止发送**：`email_gen` 只返回草稿，发送由 `review_gate.approve_draft()` 之后的外部流程触发
+- **禁止绕过 review_gate**：`approve_draft` 是唯一调用 `state_machine.transition` 的合法入口
+- **禁止绕过状态机**：状态只允许按固定顺序流转，禁止跳跃（如 `new → won`）
+- **citation 强制校验**：草稿引用为空或与 `Lead` 真实值不符，一律返回 `422 Unprocessable Entity`
 
-\## 🌟 核心亮点
+## 技术栈
 
-1\. \*\*防幻觉校验机制 (Anti-Hallucination)\*\*：强制 LLM 输出带引用依据（Citations）的结构化 JSON，在代码层实现严格校验。若找不到真实依据，API 将拦截并返回 422 状态码，确保外发邮件 100% 有据可查。
+| 层 | 技术 |
+|---|---|
+| 语言 | Python 3.11+ |
+| 数据模型 | Pydantic v2 |
+| LLM | LangChain + DashScope（OpenAI 兼容接口） |
+| Web 框架 | FastAPI |
+| 测试 | pytest |
+| 部署 | Docker（多阶段构建 + 非 root 用户） |
 
-2\. \*\*人工门禁与状态机 (Human-in-the-Loop)\*\*：Agent 仅提供邮件草稿，必须通过 `review\_gate` 人工审核后，才能触发线索状态机的流转。所有操作留存结构化审计日志，防止 Agent 越权。
+## 文件结构
+├── src/
+│   ├── models.py        # Lead / EmailDraft Pydantic 模型
+│   ├── scoring.py       # 确定性评分引擎
+│   ├── email_gen.py     # LLM 邮件生成 + validate_citations
+│   ├── review_gate.py   # 人工审核门禁
+│   ├── state_machine.py # 状态机 + InvalidTransitionError
+│   ├── api.py           # FastAPI 路由
+│   └── main.py          # 本地入口脚本
+├── tests/               # 每个公共函数都有测试（含异常路径）
+├── Dockerfile           # 多阶段构建，Runner 用 UID 1000 非 root
+├── .dockerignore
+├── .gitignore
+├── requirements.txt
+└── README.md
 
-3\. \*\*确定性评分引擎\*\*：基于纯规则引擎实现 5 维度线索打分（Hot/Warm/Cold），完全剥离大模型依赖，确保业务判断的可复现性与可解释性。
+## 快速开始
 
-4\. \*\*工程化交付\*\*：使用 FastAPI 提供 RESTful 接口，并包含多阶段构建、非 root 用户运行的 Dockerfile。
+### 环境变量
 
-
-
-\## 🛠️ 技术栈
-
-\- 语言：Python 3.11+
-
-\- 框架：FastAPI, LangChain, Pydantic
-
-\- 测试：Pytest
-
-\- 部署：Docker, Uvicorn
-
-
-
-\## 🚀 快速开始
-
-
-
-\### 1. 本地运行
+复制 `.env.example` 为 `.env`，填入你的 DashScope API Key：
 
 ```bash
+cp .env.example .env
+```
 
-\# 安装依赖
+```dotenv
+DASHSCOPE_API_KEY=your_key_here
+DASHSCOPE_BASE_URL=https://dashscope.aliyuncs.com/compatible-mode/v1
+```
 
-pip install -r requirements.txt
+> **注意**：真实 `.env` 禁止提交到 Git。
 
+### 本地运行
 
+```bash
+python -m venv .venv
+.venv\Scripts\pip install -r requirements.txt
+.venv\Scripts\python -m pytest tests/ -q   # 跑测试
+.venv\Scripts\python -m src.main            # 本地演示脚本
+.venv\Scripts\uvicorn src.api:app --reload  # 启动 FastAPI（http://localhost:8000/docs）
+```
 
-\# 配置环境变量（请在根目录创建 .env 文件并填入你的 API KEY）
+### Docker 部署
 
-\# OPENAI\_API\_KEY=sk-xxxxxx
+```bash
+docker build -t sales-agent-api .
+docker run -d -p 8000:8000 --name sales-agent-app --env-file .env sales-agent-api
+```
 
+## API 端点
 
+| 方法 | 路径 | 说明 | 异常 |
+|---|---|---|---|
+| `POST` | `/leads/score` | 线索评分 | — |
+| `POST` | `/leads/draft` | 生成邮件草稿 | citation 失败 → `422` |
+| `POST` | `/leads/approve` | 人工审核 + 状态迁移 | citation 失败 → `422`；非法迁移 → `400` |
+| `GET` | `/leads/{lead_id}/status` | 查询线索状态 | 未找到 → `404` |
 
-\# 启动服务
+## 状态流转
+new ──> qualified ──> proposal ──> negotiation ──> won
+└──> lost
 
-uvicorn src.api:app --reload
-
+非法跳跃（如 `new → negotiation`）会被 `state_machine` 拦截并返回 `400 Bad Request`。

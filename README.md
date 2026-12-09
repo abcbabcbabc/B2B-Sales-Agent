@@ -33,20 +33,30 @@
 | 部署 | Docker（多阶段构建 + 非 root 用户） |
 
 ## 文件结构
+
+```text
+B2B-Sales-Agent/
 ├── src/
 │   ├── models.py        # Lead / EmailDraft Pydantic 模型
-│   ├── scoring.py       # 确定性评分引擎
+│   ├── scoring.py       # 确定性评分引擎（禁止 LLM）
 │   ├── email_gen.py     # LLM 邮件生成 + validate_citations
-│   ├── review_gate.py   # 人工审核门禁
+│   ├── review_gate.py   # 人工审核门禁（状态迁移唯一入口）
 │   ├── state_machine.py # 状态机 + InvalidTransitionError
-│   ├── api.py           # FastAPI 路由
-│   └── main.py          # 本地入口脚本
-├── tests/               # 每个公共函数都有测试（含异常路径）
+│   ├── api.py           # FastAPI 路由层
+│   └── main.py          # 本地演示入口
+├── tests/               # pytest 单元测试，每个公共函数至少覆盖一条
+│   ├── test_scoring.py
+│   ├── test_email_gen.py
+│   ├── test_state_machine.py
+│   ├── test_review_gate.py
+│   ├── test_api.py
+│   └── test_skeleton.py
 ├── Dockerfile           # 多阶段构建，Runner 用 UID 1000 非 root
 ├── .dockerignore
 ├── .gitignore
 ├── requirements.txt
 └── README.md
+```
 
 ## 快速开始
 
@@ -63,7 +73,7 @@ DASHSCOPE_API_KEY=your_key_here
 DASHSCOPE_BASE_URL=https://dashscope.aliyuncs.com/compatible-mode/v1
 ```
 
-> **注意**：真实 `.env` 禁止提交到 Git。
+
 
 ### 本地运行
 
@@ -92,7 +102,11 @@ docker run -d -p 8000:8000 --name sales-agent-app --env-file .env sales-agent-ap
 | `GET` | `/leads/{lead_id}/status` | 查询线索状态 | 未找到 → `404` |
 
 ## 状态流转
-new ──> qualified ──> proposal ──> negotiation ──> won
-└──> lost
 
-非法跳跃（如 `new → negotiation`）会被 `state_machine` 拦截并返回 `400 Bad Request`。
+```text
+ew ──────> qualified ──────> proposal ──────> negotiation ────> won
+                                                 └───────────────> lost
+```
+
+非法跳跃（如 `new → negotiation`、`qualified → won`）会被 `state_machine` 拦截，
+抛出 `InvalidTransitionError`，接口层统一返回 `400 Bad Request`。

@@ -91,6 +91,8 @@ python -m venv .venv
 docker build -t sales-agent-api .
 docker run -d -p 8000:8000 --name sales-agent-app --env-file .env sales-agent-api
 ```
+ 界面预览
+![Swagger UI]<img width="1280" height="800" alt="image" src="https://github.com/user-attachments/assets/4e72230c-499a-4742-895e-fd2bb2159755" />
 
 ## API 端点
 

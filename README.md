@@ -12,6 +12,7 @@
 | `src/state_machine.py` | 状态机 | `new → qualified → proposal → negotiation → won/lost`，非法迁移抛 `InvalidTransitionError` |
 | `src/api.py` | FastAPI 接口 | 独立 Pydantic 请求/响应模型，`CitationError → 422`、`InvalidTransitionError → 400` |
 | `src/models.py` | 数据模型 | Pydantic v2 端到端类型安全 |
+| `frontend/` | Web 界面 | React 18 + TypeScript + Ant Design 5，覆盖录入 → 评分 → 草稿 → 审核 → 状态流转全流程闭环 |
 
 ## 核心约束（防止工程事故）
 
@@ -29,6 +30,7 @@
 | 数据模型 | Pydantic v2 |
 | LLM | LangChain + DashScope（OpenAI 兼容接口） |
 | Web 框架 | FastAPI |
+| 前端 | React 18 + TypeScript 5 + Ant Design 5 + Vite + axios + react-router-dom |
 | 测试 | pytest |
 | 部署 | Docker（多阶段构建 + 非 root 用户） |
 
@@ -51,6 +53,15 @@ B2B-Sales-Agent/
 │   ├── test_review_gate.py
 │   ├── test_api.py
 │   └── test_skeleton.py
+├── frontend/            # React 18 + TypeScript + Ant Design 5 前端
+│   ├── package.json
+│   ├── vite.config.ts   # /api 代理到 127.0.0.1:8000
+│   └── src/
+│       ├── api/         # axios client（拦截 400/422 detail）+ 类型契约 + 接口封装
+│       ├── components/  # TierBadge / CitationList / StatusFlow / DraftEditor
+│       ├── pages/       # LeadListPage / DraftReviewPage
+│       ├── App.tsx      # 路由与布局
+│       └── main.tsx
 ├── Dockerfile           # 多阶段构建，Runner 用 UID 1000 非 root
 ├── .dockerignore
 ├── .gitignore
@@ -82,8 +93,22 @@ python -m venv .venv
 .venv\Scripts\pip install -r requirements.txt
 .venv\Scripts\python -m pytest tests/ -q   # 跑测试
 .venv\Scripts\python -m src.main            # 本地演示脚本
+```
 .venv\Scripts\uvicorn src.api:app --reload  # 启动 FastAPI（http://localhost:8000/docs）
 ```
+
+### 前端运行
+
+后端启动后，另开一个终端：
+
+```bash
+cd frontend
+npm install
+npm run dev    # http://localhost:5173，/api 由 Vite 代理到 127.0.0.1:8000
+npm run build  # 类型检查 + 生产构建（tsc --noEmit && vite build）
+```
+
+> 前端默认通过 Vite 代理访问后端，无需处理跨域；如需直连，可设置环境变量 `VITE_API_BASE_URL`。
 
 ### Docker 部署
 
@@ -91,8 +116,11 @@ python -m venv .venv
 docker build -t sales-agent-api .
 docker run -d -p 8000:8000 --name sales-agent-app --env-file .env sales-agent-api
 ```
- 界面预览
-![Swagger UI]<img width="1280" height="800" alt="image" src="https://github.com/user-attachments/assets/4e72230c-499a-4742-895e-fd2bb2159755" />
+
+> 当前 Dockerfile 仅构建后端 API；前端执行 `npm run build` 后，可用任意静态服务器托管 `frontend/dist/`。
+## 界面预览
+
+![Swagger UI](https://github.com/user-attachments/assets/4e72230c-499a-4742-895e-fd2bb2159755)
 
 ## API 端点
 
@@ -101,6 +129,8 @@ docker run -d -p 8000:8000 --name sales-agent-app --env-file .env sales-agent-ap
 | `POST` | `/leads/score` | 线索评分 | — |
 | `POST` | `/leads/draft` | 生成邮件草稿 | citation 失败 → `422` |
 | `POST` | `/leads/approve` | 人工审核 + 状态迁移 | citation 失败 → `422`；非法迁移 → `400` |
+| `GET` | `/leads` | 线索列表，支持 `status` 精确过滤与 `keyword` 模糊搜索 | — |
+| `GET` | `/leads/{lead_id}` | 单条线索详情（前端跟进回显） | 未找到 → `404` |
 | `GET` | `/leads/{lead_id}/status` | 查询线索状态 | 未找到 → `404` |
 
 ## 状态流转

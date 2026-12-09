@@ -104,7 +104,7 @@ docker run -d -p 8000:8000 --name sales-agent-app --env-file .env sales-agent-ap
 ## 状态流转
 
 ```text
-ew ──────> qualified ──────> proposal ──────> negotiation ────> won
+new ─────> qualified ──────> proposal ──────> negotiation ────> won
                                                  └───────────────> lost
 ```
 
